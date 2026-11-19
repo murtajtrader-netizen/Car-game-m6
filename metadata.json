@@ -1,0 +1,6 @@
+{
+  "name": "Skyline Summit",
+  "description": "3D Mountain Stunt Monster Truck Racing Game with elevated wooden sky tracks, floating islands, stunt ramps, loops, and vehicle customization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
