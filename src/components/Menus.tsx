@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Car,
   Check,
+  CloudSnow,
   Coins,
   Flag,
   Gauge,
@@ -25,6 +26,7 @@ import {
   ScreenId,
   UpgradeKey,
   VehicleId,
+  WeatherMode,
 } from '../game/types';
 import { getEffectiveVehicleStats, getVehicleSpec, VEHICLE_SPECS } from '../game/vehicles';
 
@@ -857,7 +859,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [confirmReset, setConfirmReset] = useState(false);
 
   return (
-    <div className="fixed inset-0 z-30 bg-[#0B1220]/90 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-30 bg-[#0B1220]/65 flex items-center justify-center p-4">
       <div className="w-full max-w-lg rounded-2xl bg-[#111A2B] border border-white/15 p-6 flex flex-col gap-5 max-h-[92vh] overflow-y-auto menu-scroll">
         <div className="flex items-center justify-between pb-3 border-b border-white/10">
           <div className="flex items-center gap-2.5">
@@ -964,6 +966,67 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
             }
             className="w-full accent-amber-400 cursor-pointer"
           />
+        </div>
+
+        {/* Dynamic Weather Toggle & Atmosphere Mode */}
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <span className="text-sm font-medium text-slate-200 flex items-center gap-2">
+                <CloudSnow className="w-4 h-4 text-sky-400" />
+                Dynamic Weather
+              </span>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {settings.weatherMode === 'off'
+                  ? 'Clear alpine skies with full visibility'
+                  : settings.weatherMode === 'snow'
+                    ? 'Subtle drifting 3D snow particles and frosty haze'
+                    : settings.weatherMode === 'fog'
+                      ? 'Rolling mountain mist and dense atmospheric fog'
+                      : 'Cycles smoothly between alpine snow, fog, and clear skies'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...settings,
+                  weatherMode: settings.weatherMode === 'off' ? 'auto' : 'off',
+                })
+              }
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
+                settings.weatherMode !== 'off'
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-slate-800 text-slate-400'
+              }`}
+            >
+              {settings.weatherMode !== 'off' ? 'On' : 'Off'}
+            </button>
+          </div>
+          {settings.weatherMode !== 'off' && (
+            <div className="grid grid-cols-3 gap-2 p-1 rounded-xl bg-slate-900 border border-white/10">
+              {(
+                [
+                  { id: 'auto', label: 'Auto Cycle' },
+                  { id: 'snow', label: 'Snowfall' },
+                  { id: 'fog', label: 'Mountain Fog' },
+                ] as Array<{ id: WeatherMode; label: string }>
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChange({ ...settings, weatherMode: opt.id })}
+                  className={`py-2 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                    settings.weatherMode === opt.id
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Graphics Quality */}

@@ -56,6 +56,8 @@ export interface PaintSwatch {
 
 export type CameraMode = 'chase' | 'far' | 'high' | 'hood' | 'orbit';
 
+export type WeatherMode = 'off' | 'auto' | 'snow' | 'fog';
+
 export interface GameSettings {
   sfxVolume: number; // 0..1
   musicEnabled: boolean;
@@ -63,6 +65,7 @@ export interface GameSettings {
   cameraDistance: 'close' | 'standard' | 'far';
   steeringSensitivity: number; // 0.6..1.5
   graphicsQuality: 'high' | 'performance';
+  weatherMode: WeatherMode;
 }
 
 export interface LevelProgress {

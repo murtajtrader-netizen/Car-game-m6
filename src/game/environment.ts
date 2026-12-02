@@ -1,10 +1,42 @@
 import * as THREE from 'three';
+import { WeatherMode } from './types';
 
 export interface AnimatedEnvironment {
   group: THREE.Group;
-  update: (dt: number, elapsed: number, focusPos: THREE.Vector3) => void;
+  update: (
+    dt: number,
+    elapsed: number,
+    focusPos: THREE.Vector3,
+    sceneFog: THREE.FogExp2 | null,
+    sunLight: THREE.DirectionalLight
+  ) => void;
   setSkyColors: (topHex: string, horizonHex: string) => void;
+  setWeatherMode: (mode: WeatherMode) => void;
   dispose: () => void;
+}
+
+const _snowTopColor = new THREE.Color('#6F96BD');
+const _snowHorizonColor = new THREE.Color('#DCEAF6');
+const _fogTopColor = new THREE.Color('#8BA1B5');
+const _fogHorizonColor = new THREE.Color('#CFDCE8');
+const _targetTopColor = new THREE.Color();
+const _targetHorizonColor = new THREE.Color();
+
+function createSnowflakeTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+  grad.addColorStop(0.45, 'rgba(240, 248, 255, 0.85)');
+  grad.addColorStop(1, 'rgba(224, 242, 254, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 export function buildMountainEnvironment(): AnimatedEnvironment {
@@ -375,14 +407,79 @@ export function buildMountainEnvironment(): AnimatedEnvironment {
     clouds.push({ mesh: cloud, speed: 1.2 + (i % 4) * 0.55, minX: -240, maxX: 240 });
   }
 
+  // 7. Procedural Subtle 3D Snow Particles & Dynamic Atmospheric Fog Controller
+  const SNOW_COUNT = 600;
+  const SNOW_SPAN_XZ = 110;
+  const SNOW_SPAN_Y = 58;
+  const snowPositions = new Float32Array(SNOW_COUNT * 3);
+  const snowSeeds = new Float32Array(SNOW_COUNT * 2);
+
+  for (let i = 0; i < SNOW_COUNT; i++) {
+    snowPositions[i * 3] = (Math.random() - 0.5) * SNOW_SPAN_XZ;
+    snowPositions[i * 3 + 1] = Math.random() * SNOW_SPAN_Y;
+    snowPositions[i * 3 + 2] = (Math.random() - 0.5) * SNOW_SPAN_XZ;
+    snowSeeds[i * 2] = Math.random(); // fall speed variation
+    snowSeeds[i * 2 + 1] = Math.random() * Math.PI * 2; // sway phase
+  }
+
+  const snowGeo = trackGeo(new THREE.BufferGeometry());
+  const snowPosAttr = new THREE.BufferAttribute(snowPositions, 3);
+  snowPosAttr.setUsage(THREE.DynamicDrawUsage);
+  snowGeo.setAttribute('position', snowPosAttr);
+
+  const snowTex = createSnowflakeTexture();
+  const snowMat = trackMat(
+    new THREE.PointsMaterial({
+      color: 0xf8fbff,
+      map: snowTex,
+      size: 0.62,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      fog: true,
+    })
+  );
+  const snowPoints = new THREE.Points(snowGeo, snowMat);
+  snowPoints.frustumCulled = false;
+  snowPoints.visible = false;
+  group.add(snowPoints);
+
+  const baseTopColor = new THREE.Color('#2B7CD3');
+  const baseHorizonColor = new THREE.Color('#C9E7FA');
+  let weatherMode: WeatherMode = 'auto';
+  let currentSnowOpacity = 0;
+  let currentFogDensity = 0.0019;
+  let currentSunIntensity = 1.9;
+  let snowInitialized = false;
+
+  const wrapCoord = (val: number, center: number, span: number): number => {
+    const half = span * 0.5;
+    let delta = val - center;
+    if (delta > half) delta -= Math.ceil((delta - half) / span) * span;
+    else if (delta < -half) delta += Math.ceil((-half - delta) / span) * span;
+    return center + delta;
+  };
+
   return {
     group,
     setSkyColors: (topHex: string, horizonHex: string) => {
-      skyUniforms.topColor.value.set(topHex);
-      skyUniforms.horizonColor.value.set(horizonHex);
-      skyUniforms.bottomColor.value.set(horizonHex).multiplyScalar(0.86);
+      baseTopColor.set(topHex);
+      baseHorizonColor.set(horizonHex);
+      skyUniforms.topColor.value.copy(baseTopColor);
+      skyUniforms.horizonColor.value.copy(baseHorizonColor);
+      skyUniforms.bottomColor.value.copy(baseHorizonColor).multiplyScalar(0.86);
     },
-    update: (dt: number, elapsed: number, focusPos: THREE.Vector3) => {
+    setWeatherMode: (mode: WeatherMode) => {
+      weatherMode = mode;
+    },
+    update: (
+      dt: number,
+      elapsed: number,
+      focusPos: THREE.Vector3,
+      sceneFog: THREE.FogExp2 | null,
+      sunLight: THREE.DirectionalLight
+    ) => {
       // Keep sky dome centered on camera/player so horizon never clips
       skyDome.position.set(focusPos.x, 0, focusPos.z);
 
@@ -402,8 +499,98 @@ export function buildMountainEnvironment(): AnimatedEnvironment {
         const pulse = 1 + Math.sin(elapsed * 5.2 + wf.phase) * 0.14;
         wf.mist.scale.set(pulse, pulse * 0.85, pulse);
       }
+
+      // Resolve target weather weights (snowWeight, fogWeight)
+      let snowWeight = 0;
+      let fogWeight = 0;
+      if (weatherMode === 'snow') {
+        snowWeight = 1;
+        fogWeight = 0.25;
+      } else if (weatherMode === 'fog') {
+        snowWeight = 0.15;
+        fogWeight = 1;
+      } else if (weatherMode === 'auto') {
+        // 60s smooth atmospheric cycle: Alpine Snow (0-22s) -> Mountain Fog (22-42s) -> Crisp Clear (42-60s)
+        const cycleT = elapsed % 60;
+        if (cycleT < 22) {
+          snowWeight = 0.85;
+          fogWeight = 0.25;
+        } else if (cycleT < 42) {
+          snowWeight = 0.15;
+          fogWeight = 0.92;
+        } else {
+          snowWeight = 0.0;
+          fogWeight = 0.0;
+        }
+      }
+
+      const targetSnowOpacity = snowWeight * 0.82;
+      const targetFogDensity = 0.0019 + snowWeight * 0.0022 + fogWeight * 0.0074;
+      const targetSunIntensity = 1.9 - snowWeight * 0.35 - fogWeight * 0.62;
+
+      const dampRate = 1.6;
+      currentSnowOpacity = THREE.MathUtils.damp(currentSnowOpacity, targetSnowOpacity, dampRate, dt);
+      currentFogDensity = THREE.MathUtils.damp(currentFogDensity, targetFogDensity, dampRate, dt);
+      currentSunIntensity = THREE.MathUtils.damp(currentSunIntensity, targetSunIntensity, dampRate, dt);
+
+      // Blend sky & horizon colors smoothly for atmospheric weather mood
+      _targetTopColor.copy(baseTopColor);
+      _targetHorizonColor.copy(baseHorizonColor);
+      if (snowWeight > 0.01) {
+        _targetTopColor.lerp(_snowTopColor, snowWeight * 0.55);
+        _targetHorizonColor.lerp(_snowHorizonColor, snowWeight * 0.6);
+      }
+      if (fogWeight > 0.01) {
+        _targetTopColor.lerp(_fogTopColor, fogWeight * 0.72);
+        _targetHorizonColor.lerp(_fogHorizonColor, fogWeight * 0.8);
+      }
+
+      const colorAlpha = 1 - Math.exp(-dampRate * dt);
+      skyUniforms.topColor.value.lerp(_targetTopColor, colorAlpha);
+      skyUniforms.horizonColor.value.lerp(_targetHorizonColor, colorAlpha);
+      skyUniforms.bottomColor.value.copy(skyUniforms.horizonColor.value).multiplyScalar(0.88);
+
+      sunLight.intensity = currentSunIntensity;
+      if (sceneFog) {
+        sceneFog.density = currentFogDensity;
+        sceneFog.color.copy(skyUniforms.horizonColor.value);
+      }
+
+      // Animate 3D snow particles in a wrap-around volume centered on focusPos
+      if (currentSnowOpacity > 0.015) {
+        snowPoints.visible = true;
+        snowMat.opacity = currentSnowOpacity;
+        const centerY = focusPos.y + 12;
+
+        if (!snowInitialized) {
+          snowInitialized = true;
+          for (let i = 0; i < SNOW_COUNT; i++) {
+            snowPositions[i * 3] = focusPos.x + (Math.random() - 0.5) * SNOW_SPAN_XZ;
+            snowPositions[i * 3 + 1] = centerY + (Math.random() - 0.5) * SNOW_SPAN_Y;
+            snowPositions[i * 3 + 2] = focusPos.z + (Math.random() - 0.5) * SNOW_SPAN_XZ;
+          }
+        } else {
+          for (let i = 0; i < SNOW_COUNT; i++) {
+            const idx = i * 3;
+            const speedSeed = snowSeeds[i * 2];
+            const phaseSeed = snowSeeds[i * 2 + 1];
+
+            const fall = (3.4 + speedSeed * 2.8) * dt;
+            const driftX = (1.8 + Math.sin(elapsed * 0.8 + phaseSeed) * 1.1) * dt;
+            const driftZ = Math.cos(elapsed * 0.65 + phaseSeed) * 0.8 * dt;
+
+            snowPositions[idx] = wrapCoord(snowPositions[idx] + driftX, focusPos.x, SNOW_SPAN_XZ);
+            snowPositions[idx + 1] = wrapCoord(snowPositions[idx + 1] - fall, centerY, SNOW_SPAN_Y);
+            snowPositions[idx + 2] = wrapCoord(snowPositions[idx + 2] + driftZ, focusPos.z, SNOW_SPAN_XZ);
+          }
+        }
+        snowPosAttr.needsUpdate = true;
+      } else {
+        snowPoints.visible = false;
+      }
     },
     dispose: () => {
+      snowTex.dispose();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
     },

@@ -206,6 +206,7 @@ export class GameEngine {
     // 5. Procedural Textures & Mountain World
     this.textures = createProceduralTextures(this.renderer);
     this.environment = buildMountainEnvironment();
+    this.environment.setWeatherMode(settings.weatherMode);
     this.scene.add(this.environment.group);
     this.scene.add(this.trackGroup);
 
@@ -340,6 +341,7 @@ export class GameEngine {
 
   public updateSettings(settings: GameSettings): void {
     this.settings = { ...settings };
+    this.environment.setWeatherMode(settings.weatherMode);
     if (!this.isSoftwareGl) {
       const high = settings.graphicsQuality === 'high';
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, high ? 2 : 1.25));
@@ -1240,7 +1242,23 @@ export class GameEngine {
       this.sunLight.target.position.copy(_focusPos);
       this.sunLight.target.updateMatrixWorld();
 
-      this.environment.update(rawDt, this.elapsedTotal, _focusPos);
+      this.environment.update(
+        rawDt,
+        this.elapsedTotal,
+        _focusPos,
+        this.scene.fog instanceof THREE.FogExp2 ? this.scene.fog : null,
+        this.sunLight
+      );
+    } else {
+      // Allow live weather transitions when previewing toggles from Pause -> Settings
+      _focusPos.copy(this.physicsState.position);
+      this.environment.update(
+        rawDt,
+        this.elapsedTotal,
+        _focusPos,
+        this.scene.fog instanceof THREE.FogExp2 ? this.scene.fog : null,
+        this.sunLight
+      );
     }
 
     this.updateCamera(rawDt);

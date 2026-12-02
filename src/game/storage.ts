@@ -35,6 +35,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   cameraDistance: 'standard',
   steeringSensitivity: 1.0,
   graphicsQuality: 'high',
+  weatherMode: 'auto',
 };
 
 export function createInitialSaveData(): SaveData {
