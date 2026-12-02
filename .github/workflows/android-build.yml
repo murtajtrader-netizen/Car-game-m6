@@ -23,12 +23,12 @@ jobs:
 
       - name: Install dependencies & Build Web App
         run: |
-          npm install
+          npm install --legacy-peer-deps
           npm run build
 
       - name: Install Capacitor & Add Android
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install @capacitor/core @capacitor/cli @capacitor/android --legacy-peer-deps
           npx cap init "Car Game M6" "com.murtajtrader.cargamem6" --web-dir=dist
           npx cap add android
           npx cap sync android
@@ -47,3 +47,4 @@ jobs:
           path: |
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/outputs/bundle/release/app-release.aab
+            
